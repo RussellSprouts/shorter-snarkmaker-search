@@ -6,7 +6,7 @@ segment ::=
   | expr mod_clause?
   | identifier let_args?
 min_follow ::= '(' [0-9]+ ')'
-number ::= -?[0-9]+
+number ::= -?[0-9]+ | -?0x[0-9a-fA-F]+
 wait ::= ('wait'|'w') expr
 advance_debris ::= 'advance_debris' expr
 swim ::= 'swim' expr
@@ -26,6 +26,10 @@ let_args ::= '(' (let_arg (',' let_arg)*)? ')'
 let_arg ::= l-?[0-9]+ | d-?[0-9]+ | 'l' '(' expr ')' | 'd' '(' expr ')'
 print ::= 'print' expr
 if ::= 'if' expr 'then' segments ('else' segments)? 'end'
+import_star ::= 'import' '*' 'as' ident from_clause
+import ::= 'import' '{' import_name '}' from_clause
+import_name ::= ident (as ident)?
+from_clause ::= 'from' string_literal
 """
 
 from dataclasses import dataclass
@@ -58,17 +62,22 @@ token_types = {
     'end': re.compile(r'end\b'),
     'mode': re.compile(r'mode\s+(oggca|sc)'),
     'times_operator': re.compile(r'[*/]|mod'),
+    'import': re.compile(r'import\b'),
     'lane': re.compile(r'l(-?[0-9]+)\b'),
     'depth': re.compile(r'd(-?[0-9]+)\b'),
     'lane_particle': re.compile(r'l\b'),
     'depth_particle': re.compile(r'd\b'),
     'identifier': re.compile(r'[a-zA-Z_][a-zA-Z0-9_]*\b'),
     'variable': re.compile(r'\$[a-zA-Z0-9_]*\b'),
-    'number': re.compile(r'[0-9]+\b'),
+    'number': re.compile(r'[0-9]+\b|0x[0-9a-fA-F]+\b'),
     'add_operator': re.compile(r'[+-]'),
     'lparen': re.compile(r'\('),
     'rparen': re.compile(r'\)'),
+    'lbracket': re.compile(r'\{'),
+    'rbracket': re.compile(r'\}'),
     'comma': re.compile(r','),
+    'dot': re.compile(r'\.'),
+    'string_literal': re.compile(r'"([^\\"]|\\.)*"|\'([^\\\']|\\.)*\''),
 }
 
 @dataclass
@@ -170,6 +179,13 @@ class IfSegment(Segment):
     conditions: list[tuple[Expr, list[Segment]]]
 
 @dataclass
+class ImportSegment(Segment):
+    ast: list[Segment]
+    namespace: str
+    names: str
+    scope: list[Segment]
+
+@dataclass
 class Expr:
     value: int = None
     op: str = None
@@ -218,7 +234,8 @@ class Expr:
             return int(a and b)
         elif self.op == '||':
             return int(a or b)
-    
+
+
 def parse_ast(input):
     tokens = tokenize(input)
     def next(n):
@@ -243,8 +260,15 @@ def parse_ast(input):
                     syntax_error(tokens[0], 'Expected end paren')
                 return val
             case (Token(type='number', text=text),):
+                if text.startswith('0x'):
+                    return Expr(value=int(text, 16))
                 return Expr(value=int(text))
             case (Token(type='variable', text=text),):
+                while tokens and tokens[0].type == 'dot':
+                    dot, field = next(2)
+                    if field.type != 'identifier':
+                        syntax_error(name, f'Expected identifier after `.`')
+                    text += f'.{field.text}'
                 return Expr(variable=text)
         syntax_error(a[0], 'Expected expression atom')
 
@@ -375,6 +399,11 @@ def parse_ast(input):
                 raise SyntaxError(f'Expected macro/variable name after let')
 
     def parse_macro_call(name):
+        while tokens and tokens[0].type == 'dot':
+            dot, field = next(2)
+            if field.type != 'identifier':
+                syntax_error(name, f'Expected identifier after `.`, got {field}')
+            name += f'.{field.text}'
         if tokens and tokens[0].type == 'minimum_follow':
             (arg,) = next(1)
             return MacroCallSegment(name, lane=None, depth=None, arguments=[Expr(value=int(arg.match[1]))])
@@ -420,6 +449,78 @@ def parse_ast(input):
             syntax_error(end, f'Expected `end` after if block.')
         return IfSegment(conditions)
 
+    def parse_import_name():
+        (name,) = next(1)
+        if name.text != '*' and name.type != 'identifier':
+            syntax_error(name, f'Expected a name or `*` for named import')
+
+        alias = name
+        if tokens and tokens[0].text == 'as':
+            _, alias = next(2)
+            if alias.type != 'identifier':
+                syntax_error(alias, f'Expected an identifier as a local alias')
+        
+        if name.text == '*' and alias.text == '*':
+            syntax_error(name, f'import {{*}} requires `as` namespace name.')
+
+        return (name.text, alias.text)
+
+    def parse_import():
+        def unescape(text):
+            return re.sub(r'\\(.)', r'\1', text[1:-1])
+
+        file = None
+        names = {}
+        namespace = None
+        match next(1):
+            case (Token(type='string_literal', text=text),):
+                # side effect import
+                file = unescape(text)
+            case (Token(type='times_operator', text=text),) if text == '*':
+                (as_tok, namespace_name, from_tok, file_tok) = next(4)
+                if as_tok.text != 'as':
+                    syntax_error(as_tok, f'Expected `as` after import *')
+                if namespace_name.type != 'identifier':
+                    syntax_error(namespace_name, f'Expected identifier after `import * as`')
+                if from_tok.text != 'from':
+                    syntax_error(from_tok, f'Expected `from` after `import * as {namespace_name.text}`')
+                if file_tok.type != 'string_literal':
+                    syntax_error(file_tok, f'Expected string literal for import.')
+                file = unescape(file_tok.text)
+                namespace = namespace_name.text
+            case (Token(type='lbracket'),):
+                while tokens and tokens[0].type != 'rbracket':
+                    named_import, alias = parse_import_name()
+                    if named_import == '*':
+                        namespace = alias
+                    else:
+                        names[named_import] = alias
+                    if tokens and tokens[0].type == 'comma':
+                        next(1)
+                (rbracket, from_tok, file_tok) = next(3)
+                if rbracket.text != '}':
+                    syntax_error(rbracket, 'Missing right `}` in import.')
+                if from_tok.text != 'from':
+                    syntax_error(from_tok, f'Expected `from` after `import {{...}}`')
+                if file_tok.type != 'string_literal':
+                    syntax_error(file_tok, f'Expected string literal for import.')
+                file = unescape(file_tok.text)
+            case e:
+                syntax_error(e, f'Unexpected import syntax')
+        (in_tok,) = next(1)
+        if in_tok.text != 'in':
+            syntax_error(in_tok, f"Imports need `in` afterward")
+        with open(file) as f:
+            print("Reading file " + file)
+            file_contents = f.read()
+        ast = parse_ast(file_contents)
+        return ImportSegment(
+            ast=ast,
+            namespace=namespace,
+            names=names,
+            scope=parse_segments()
+        )
+
     def parse_segment():
         match next(1):
             case (Token(type='let', text=text),):
@@ -446,6 +547,10 @@ def parse_ast(input):
                 return PrintSegment(value=expr)
             case (Token(type='if'),):
                 return parse_if()
+            case (Token(type='import'),):
+                return parse_import()
+            case ():
+                return ()
             case _ as t:
                 tokens.insert(0, t[0])
                 expr = parse_expression()
@@ -494,7 +599,7 @@ class Parse:
 
 def parse_p120_recipe(input, macros):
 
-    State = namedtuple('State', ['mode', 'start_mode', 'advance_debris', 'set_start_mode', 'after_minimum_follow', 'i', 'delays', 'next_delay', 'set_mod', 'glider_interval', 'next_glider', 'target'])
+    State = namedtuple('State', ['mode', 'start_mode', 'advance_debris', 'set_start_mode', 'after_minimum_follow', 'i', 'delays', 'next_delay', 'set_mod', 'glider_interval', 'next_glider', 'target', 'top_level_defs'])
     SwimResult = namedtuple('SwimResult', ['first_possible_time', 'target', 'next_glider', 'full_state'])
 
     state = State(
@@ -509,7 +614,8 @@ def parse_p120_recipe(input, macros):
         set_mod=240,
         glider_interval=120,
         next_glider=0,
-        target=None
+        target=None,
+        top_level_defs=()
     )
     global_scope_bag = {
         '$currentTime': lambda state: state.i + state.next_delay,
@@ -536,7 +642,7 @@ def parse_p120_recipe(input, macros):
 
     ast = parse_ast(input)
 
-    def evaluate(segment, state, scope):
+    def evaluate(segment, state, scope, is_top_level):
         match segment:
             case ModeSegment(mode=m):
                 state = state._replace(mode=m)
@@ -569,7 +675,7 @@ def parse_p120_recipe(input, macros):
                         for macro_name, _ in scope.items():
                             if not macro_name.startswith('swim_'):
                                 continue
-                            new_state = evaluate(MacroCallSegment(macro_name, None, None, []), state, scope)
+                            new_state = evaluate(MacroCallSegment(macro_name, None, None, []), state, scope, is_top_level=False)
                             swim_results.append(SwimResult(
                                 first_possible_time=new_state.i + new_state.next_delay,
                                 target=target+(new_state.next_glider - state.next_glider),
@@ -649,7 +755,7 @@ def parse_p120_recipe(input, macros):
                 for condition, then in conditions:
                     if condition.eval(scope, state) != 0:
                         for s in then:
-                            state = evaluate(s, state, scope)
+                            state = evaluate(s, state, scope, is_top_level=False)
                         break
             case LetMacroSegment(name, lane, depth, arguments, body, scope=visible_scope, recursive=recursive):
                 qualified_name = name
@@ -669,17 +775,53 @@ def parse_p120_recipe(input, macros):
                 new_scope = scope.new_child({
                     qualified_name: evaluated
                 })
+                if is_top_level:
+                    state = state._replace(
+                        top_level_defs=state.top_level_defs + ((name, evaluated),)
+                    )
                 if recursive:
                     evaluated.scope = new_scope
                 for s in visible_scope:
-                    state = evaluate(s, state, new_scope)
+                    state = evaluate(s, state, new_scope, is_top_level=is_top_level)
             case LetVariableSegment(name, value, scope=visible_scope):
                 v = value.eval(scope, state)
                 new_scope = scope.new_child({
                     name: lambda _: v
                 })
                 for s in visible_scope:
-                    state = evaluate(s, state, new_scope)
+                    state = evaluate(s, state, new_scope, is_top_level=is_top_level)
+                if is_top_level:
+                    state = state._replace(
+                        top_level_defs=state.top_level_defs + ((name, lambda _: v),)
+                    )
+            case ImportSegment(ast, namespace, names, scope=visible_scope):
+                current_top_level_defs = state.top_level_defs
+                state = state._replace(
+                    top_level_defs=()
+                )
+                for s in ast:
+                    state = evaluate(s, state, global_scope, is_top_level=True)
+                new_scope_lookup = {}
+                new_top_level_defs = []
+                if namespace:
+                    for imported_name, imported_value in state.top_level_defs:
+                        if imported_name.startswith('$'):
+                            qn = f'${namespace}.{imported_name[1:]}'
+                        else:
+                            qn = f'{namespace}.{imported_name}'
+                        new_scope_lookup[qn] = imported_value
+                        new_top_level_defs.append((qn, imported_value))
+                elif names:
+                    for imported_name, imported_value in state.top_level_defs:
+                        if imported_name in names:
+                            new_scope_lookup[names[imported_name]] = imported_value
+                            new_top_level_defs.append((names[imported_name], imported_value))
+                new_scope = scope.new_child(new_scope_lookup)
+                state = state._replace(
+                    top_level_defs=current_top_level_defs + tuple(new_top_level_defs)
+                )
+                for s in visible_scope:
+                    state = evaluate(s, state, new_scope, is_top_level=is_top_level)
             case MacroCallSegment(name, lane, depth, arguments):
                 qualified_name = name
                 if lane:
@@ -714,11 +856,11 @@ def parse_p120_recipe(input, macros):
                     new_scope_dict[var] = lambda state, evaluated=evaluated: evaluated
                 new_scope = macro.scope.new_child(new_scope_dict)
                 for s in macro.body:
-                    state = evaluate(s, state, new_scope)
+                    state = evaluate(s, state, new_scope, is_top_level=False)
 
         return state
     for s in ast:
-        state = evaluate(s, state, global_scope)
+        state = evaluate(s, state, global_scope, is_top_level=True)
 
     return Parse(delays=state.delays, start_mode=state.start_mode, advance_debris=state.advance_debris)
 
