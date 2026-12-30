@@ -1,0 +1,23 @@
+# Run with `uv run oncoming.py --rle-file=recipes/turmite/turmite.rec --no-recipe-label --no-builtin-recipes`
+
+import * as sc from "./lib/sc.rec" in
+import * as snark from "./lib/snark.rec" in
+import * as oggca from "./lib/oggca.rec" in
+
+# Number of bits in the state register. Allows up to 2^N states.
+let $N_STATE_BITS = 8 in
+
+mode sc 
+# initial glider triggers the shell self-destruct
+0, (90)
+
+sc.push(500)
+
+snark.snarkmaker_end
+sc.push(101)
+snark.snarkmaker
+sc.push(1400)
+oggca.construct_arm
+
+wait 1000
+0, 90, 90, 90, 90, 90

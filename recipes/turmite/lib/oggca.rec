@@ -1,0 +1,22 @@
+# Recipes for working with Oncoming Glider Gun Construction Arm
+
+let construct_arm = 1 (mod 2), 126, 102, 100, 195, 90, 91, 95, 98, 105, 90, 101, 141, 94, 159, 92, 146, 99, 90, 152, 139, 144, 92, 161, 131, 116, 101, 114, 111, 112, 93, 127, 98, 102, 114, 107, 157, 90, 90, 90, 91, 91, 243, 113, 139, 108, 95, 127, 121, 99, 257, 144, 94, 218, 148, 226, 111, 119, 100, 95, 91, 138, 201, 221, 216, 138, 125, mode oggca, set 28 (mod 240), set d0, (90) in
+
+let disable_arm = 79 (mod 120), 180, 204, 96, swim 5, (90) in
+let disabled_arm_to_block = 0, 91, 90, 104, 121, 121, 96, 99, 112, 94, 102, 94, 115, 231, 111, 118, 91, 92, 108, 129, (90), mode sc, set 0 (mod 120) in
+let disabled_arm_destroy = 0, 91, 90, 104, 121, 121, 96, 99, 112, 94, 102, 94, 115, 235, 106, 118, 90, 208, (90), mode sc, set 0 (mod 120) in
+
+# destroys the arm, consuming the remaining escaping gliders automatically.
+# If you've used `set d(n)` to adjust the depth marker of the arm, use $depth_adjust to
+# indicate how much it is offset.
+let arm_to_block($depth_adjust) =
+  # send a 0 degree glider to shut off the gun
+  disable_arm
+  letrec consume($n) =
+    if $n >= 2 then 2, swim 2, (90), consume($n - 2)
+    elif $n = 1 then 0, swim 1, (90)
+    end
+  in
+  consume(($_state_i - $_state_next_glider - $depth_adjust*4) / 120 + 3)
+  disabled_arm_to_block
+in
