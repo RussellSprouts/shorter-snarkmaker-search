@@ -207,7 +207,7 @@ if __name__ == '__main__':
                         block_lane = y - x
                         if block_lane not in args.block_lane_range:
                             continue
-                    print(f"found a block at lane {block_lane}!!!")
+                        print(f"found a block at lane {block_lane}!!!")
                     pattern = p
                     for i, (lane, parity) in enumerate(so_far):
                         pattern = pattern + mk_glider(lane, 256*i + parity)
