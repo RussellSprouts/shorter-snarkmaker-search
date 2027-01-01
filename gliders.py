@@ -173,3 +173,16 @@ def rewind_glider(glider, n):
     shift = math.ceil((n+1)/4)
 
     return glider(-shift * dx, -shift * dy)[4 - (n % 4)]
+
+def is_glider(p):
+    if p.population != 5:
+        return False
+    return c[4] != c and c[4].centre() == c.centre()
+
+def rewind_gliders(p, n):
+    result = lt.pattern()
+    for c in pattern_components(p):
+        if is_glider(c):
+            c = rewind_glider(c, n)
+        result += c
+    return result

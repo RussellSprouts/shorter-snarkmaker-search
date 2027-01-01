@@ -3,11 +3,14 @@ from typing import Set
 
 from lifetree import lt
 from component_search import PatternRef
+from components import pattern_components
 
 # https://conwaylife.com/wiki/Most_common_objects_on_Catagolue
 # Very simple heuristic to see how unlikely a constellation
 # of objects is. Use log probabilities so they can be summed.
 probabilities = {
+    lt.pattern("ooo$o$bo").octodigest(): math.log(1 / 1.75), # glider
+    lt.pattern("boo$oo$bbo").octodigest(): math.log(1 / 1.75), # glider
     lt.pattern("2o$2o").octodigest(): math.log(1 / 3.24),  # block
     lt.pattern("3o").octodigest(): math.log(1 / 3.49),  # blinker
     lt.pattern("boo$obbo$boo").octodigest(): math.log(1 / 6.11),  # beehive
@@ -40,7 +43,7 @@ def relative_probability(pattern):
     of objects is. A log probability.
     """
     prob = 1
-    for c in pattern.components():
+    for c in pattern_components(pattern):
         digest = c.octodigest()
         c_prob = probabilities.get(digest, -10000000)
         prob += c_prob
