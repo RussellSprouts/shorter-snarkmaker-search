@@ -186,3 +186,10 @@ def rewind_gliders(p, n):
             c = rewind_glider(c, n)
         result += c
     return result
+
+def without_gliders(p):
+    result = p.__copy__()
+    for c in pattern_components(p):
+        if is_glider(c):
+            result -= c
+    return result
