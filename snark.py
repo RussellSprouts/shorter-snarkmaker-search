@@ -1440,7 +1440,8 @@ def custom_intermediates(recipe_intermediates_db, intermediates_rle):
                 digest=offset.digest(),
                 x=offset.getrect()[0],
                 y=offset.getrect()[1],
-                rle_string=offset.rle_string()
+                rle_string=offset.rle_string(),
+                score=i - len(stages)
             ))
 
     db.add_recipe_intermediates(intermediates)

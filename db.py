@@ -276,6 +276,7 @@ class Recipe:
     x: int
     y: int
     rle_string: str
+    score: float
 
     def __getstate__(self):
         state = self.__dict__.copy()
@@ -308,6 +309,7 @@ class Recipe:
             x=row["x"],
             y=row["y"],
             rle_string=row["rle_string"],
+            score=row["score"]
         )
 
 
@@ -408,9 +410,18 @@ class ProcessingDatabase:
                 digest INTEGER,
                 rle_string TEXT,
                 x INTEGER,
-                y INTEGER
+                y INTEGER,
+                log_prob REAL
             )
             """)
+
+        try:
+            self.conn.execute("""
+            ALTER TABLE recipe_intermediates ADD COLUMN log_prob REAL;
+            """)
+            self.conn.commit()
+        except:
+            pass
 
         try:
             self.conn.execute("""
@@ -489,6 +500,7 @@ class ProcessingDatabase:
                 fi.rle_string as fi_rle_string,
                 fi.x as fi_x,
                 fi.y as fi_y,
+                fi.score as fi_score,
 
                 pi.so_far as pi_so_far,
                 pi.remaining as pi_remaining,
@@ -496,6 +508,7 @@ class ProcessingDatabase:
                 pi.rle_string as pi_rle_string,
                 pi.x as pi_x,
                 pi.y as pi_y,
+                pi.score as pi_score,
 
                 sp.cost as sp_cost,
                 sp.stream as sp_stream,
