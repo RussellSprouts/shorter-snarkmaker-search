@@ -37,6 +37,7 @@ import re
 import sys
 from collections import ChainMap, namedtuple
 import math
+import pathlib
 
 token_types = {
     'let': re.compile(r'let(rec)?\b'),
@@ -236,7 +237,7 @@ class Expr:
             return int(a or b)
 
 
-def parse_ast(input):
+def parse_ast(input, basepath):
     tokens = tokenize(input)
     def next(n):
         r = tokens[0:n]
@@ -510,10 +511,10 @@ def parse_ast(input):
         (in_tok,) = next(1)
         if in_tok.text != 'in':
             syntax_error(in_tok, f"Imports need `in` afterward")
+        file = (basepath / file).resolve()
         with open(file) as f:
-            print("Reading file " + file)
             file_contents = f.read()
-        ast = parse_ast(file_contents)
+        ast = parse_ast(file_contents, file.parent)
         return ImportSegment(
             ast=ast,
             namespace=namespace,
@@ -597,7 +598,7 @@ class Parse:
     start_mode: str
     advance_debris: int
 
-def parse_p120_recipe(input, macros):
+def parse_p120_recipe(input, macros, basepath=pathlib.Path('.')):
 
     State = namedtuple('State', ['mode', 'start_mode', 'advance_debris', 'set_start_mode', 'after_minimum_follow', 'i', 'delays', 'next_delay', 'set_mod', 'glider_interval', 'next_glider', 'target', 'top_level_defs'])
     SwimResult = namedtuple('SwimResult', ['first_possible_time', 'target', 'next_glider', 'full_state'])
@@ -633,14 +634,14 @@ def parse_p120_recipe(input, macros):
             name=name,
             lane=None,
             depth=None,
-            body=parse_ast(value),
+            body=parse_ast(value, pathlib.Path('.')),
             scope=ChainMap(),
             arguments=[]
             ) for name, value in macros.items()
         }
     )
 
-    ast = parse_ast(input)
+    ast = parse_ast(input, basepath)
 
     def evaluate(segment, state, scope, is_top_level):
         match segment:
@@ -865,4 +866,5 @@ def parse_p120_recipe(input, macros):
     return Parse(delays=state.delays, start_mode=state.start_mode, advance_debris=state.advance_debris)
 
 if __name__ == '__main__':
-    print(parse_p120_recipe(sys.argv[1], {}))
+    path = pathlib.Path(sys.argv[1])
+    print(parse_p120_recipe(path, {}, path.parent))
